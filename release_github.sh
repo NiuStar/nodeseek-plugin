@@ -1,40 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Release helper: builds agent + server binaries, creates a git tag, pushes it,
-# and optionally creates a GitHub Release (if gh CLI is available).
+# Release helper: package the Chrome extension into a zip and upload to GitHub Release.
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
-AGENT_BUILD="$ROOT_DIR/scripts/build_flux_agent_all.sh"
-SERVER_BUILD="$ROOT_DIR/scripts/build_server_all.sh"
-ASSETS_DIR_AGENT="$ROOT_DIR/golang-backend/public/flux-agent"
-ASSETS_DIR_SERVER="$ROOT_DIR/golang-backend/public/server"
-# Frontend
-FRONTEND_DIR="$ROOT_DIR/vite-frontend-v2"
-ASSETS_DIR_FRONTEND="$ROOT_DIR/golang-backend/public/frontend"
-FRONTEND_ZIP="$ASSETS_DIR_FRONTEND/frontend-dist.zip"
+ASSETS_DIR="$ROOT_DIR/dist"
 
 usage() {
-  cat <<EOF
-Usage: $(basename "$0") [-v <tag>] [--force] [--no-build] [--no-release]
+  cat <<USAGE
+Usage: $(basename "$0") -v <tag> [--force] [--no-release]
 
 Options:
-  -v <tag>       Tag name to use (e.g., v1.2.3). Defaults to vYYYYMMDD-HHMMSS.
+  -v <tag>       Tag name to use (e.g., v1.2.3). (required)
   --force        Skip clean working tree check.
-  --no-build     Do not run build scripts (reuse existing artifacts).
   --no-release   Do not create a GitHub Release even if gh is available.
-
-Behavior:
-  - Runs frontend (vite) build and zips dist to frontend-dist.zip.
-  - Runs agent and server build scripts.
-  - Creates an annotated tag and pushes it to origin.
-  - If gh CLI is installed and not disabled, creates a GitHub release and uploads artifacts.
-EOF
+USAGE
 }
 
 TAG=""
 FORCE=0
-DO_BUILD=1
 DO_RELEASE=1
 
 while [[ $# -gt 0 ]]; do
@@ -43,8 +27,6 @@ while [[ $# -gt 0 ]]; do
       TAG="$2"; shift 2 ;;
     --force)
       FORCE=1; shift ;;
-    --no-build)
-      DO_BUILD=0; shift ;;
     --no-release)
       DO_RELEASE=0; shift ;;
     -h|--help)
@@ -55,7 +37,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$TAG" ]]; then
-  TAG="v$(date +%Y%m%d-%H%M%S)"
+  echo "Error: -v <tag> is required." >&2
+  usage
+  exit 1
 fi
 
 # Ensure git repo present
@@ -69,71 +53,55 @@ if [[ "$FORCE" -eq 0 ]]; then
   fi
 fi
 
-if [[ "$DO_BUILD" -eq 1 ]]; then
-  echo "==> Building frontend (vite-frontend-v2)"
-  (
-    set -e
-    cd "$FRONTEND_DIR"
-    # Follow requested flow: npm install && npm run build
-    npm install --legacy-peer-deps --no-audit --no-fund
-    npm run build
-  )
-  echo "==> Packaging frontend dist -> $FRONTEND_ZIP"
-  mkdir -p "$ASSETS_DIR_FRONTEND"
-  rm -f "$FRONTEND_ZIP"
-  if command -v zip >/dev/null 2>&1; then
-    (
-      cd "$FRONTEND_DIR/dist"
-      # Zip the contents (not the dist folder itself)
-      zip -qr "$FRONTEND_ZIP" .
-    )
-  else
-    echo "zip command not found; please install zip or package dist manually." >&2
-    exit 1
-  fi
-  echo "==> Building flux-agent for all targets"
-  bash "$AGENT_BUILD"
-  echo "==> Building server for all targets"
-  bash "$SERVER_BUILD"
+if ! command -v zip >/dev/null 2>&1; then
+  echo "zip command not found; please install zip." >&2
+  exit 1
 fi
 
-echo "==> Ensuring git tag $TAG exists"
+ZIP_NAME="nodeseek-plugin-${TAG}.zip"
+ZIP_PATH="$ASSETS_DIR/$ZIP_NAME"
 
-# 先确保本地有 tag
-if git -C "$ROOT_DIR" rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
-  echo "Tag $TAG already exists locally, skip creating."
-else
-  git -C "$ROOT_DIR" tag -a "$TAG" -m "Release $TAG"
-fi
+mkdir -p "$ASSETS_DIR"
+rm -f "$ZIP_PATH"
 
-# 再确保远端 origin 上也有
-if git -C "$ROOT_DIR" ls-remote --tags origin "$TAG" | grep -q "$TAG"; then
-  echo "Tag $TAG already exists on origin, skip pushing."
-else
-  git -C "$ROOT_DIR" push origin "$TAG"
-fi
+# Package extension files (exclude repo-only artifacts)
+(
+  cd "$ROOT_DIR"
+  zip -qr "$ZIP_PATH" . \
+    -x ".git/*" \
+       ".idea/*" \
+       "dist/*" \
+       "demo.png" \
+       "release_github.sh" \
+       "nodeseek-plugin.iml" \
+       "*.md" \
+       "*.log" \
+       "*.tmp" \
+       "*.DS_Store" \
+       "*.swp"
+)
+
+echo "==> Packaged: $ZIP_PATH"
 
 if [[ "$DO_RELEASE" -eq 0 ]]; then
   echo "Skipping GitHub release as requested (--no-release)."
   exit 0
 fi
 
-echo "==> Preparing GitHub release $TAG"
-DESC="Automated release $TAG"
-
-# Collect assets
-assets=()
-if [[ -d "$ASSETS_DIR_AGENT" ]]; then
-  while IFS= read -r -d '' f; do assets+=("$f"); done < <(find "$ASSETS_DIR_AGENT" -type f -print0)
-fi
-if [[ -d "$ASSETS_DIR_SERVER" ]]; then
-  while IFS= read -r -d '' f; do assets+=("$f"); done < <(find "$ASSETS_DIR_SERVER" -type f -print0)
-fi
-if [[ -d "$ASSETS_DIR_FRONTEND" ]]; then
-  while IFS= read -r -d '' f; do assets+=("$f"); done < <(find "$ASSETS_DIR_FRONTEND" -type f -print0)
+# Ensure tag exists (local + remote)
+if git -C "$ROOT_DIR" rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
+  echo "Tag $TAG already exists locally, skip creating."
+else
+  git -C "$ROOT_DIR" tag -a "$TAG" -m "Release $TAG"
 fi
 
-# Determine owner/repo from origin for both gh and REST paths
+if git -C "$ROOT_DIR" ls-remote --tags origin "$TAG" | grep -q "$TAG"; then
+  echo "Tag $TAG already exists on origin, skip pushing."
+else
+  git -C "$ROOT_DIR" push origin "$TAG"
+fi
+
+# Determine owner/repo from origin
 origin_url=$(git -C "$ROOT_DIR" config --get remote.origin.url || true)
 owner=""; repo=""
 if [[ "$origin_url" =~ github.com ]]; then
@@ -146,25 +114,22 @@ if [[ "$origin_url" =~ github.com ]]; then
   owner="${path%%/*}"; repo="${path#*/}"
 fi
 
-# Try gh CLI first (explicit repo to avoid git context issues)
+assets=("$ZIP_PATH")
+DESC="NodeSeek plugin release $TAG"
+
+# Try gh CLI first
 if command -v gh >/dev/null 2>&1 && [[ -n "$owner" && -n "$repo" ]]; then
   if gh release view -R "$owner/$repo" "$TAG" >/dev/null 2>&1; then
-    echo "Release $TAG already exists; uploading assets (if any)."
-    if [[ ${#assets[@]} -gt 0 ]]; then
-      gh release upload -R "$owner/$repo" "$TAG" "${assets[@]}" --clobber
-    fi
+    echo "Release $TAG already exists; uploading asset."
+    gh release upload -R "$owner/$repo" "$TAG" "${assets[@]}" --clobber
   else
-    if [[ ${#assets[@]} -gt 0 ]]; then
-      gh release create -R "$owner/$repo" "$TAG" "${assets[@]}" -t "Flux Panel $TAG" -n "$DESC"
-    else
-      gh release create -R "$owner/$repo" "$TAG" -t "Flux Panel $TAG" -n "$DESC"
-    fi
+    gh release create -R "$owner/$repo" "$TAG" "${assets[@]}" -t "NodeSeek Plugin $TAG" -n "$DESC"
   fi
   echo "✅ Release $TAG completed via gh CLI."
   exit 0
 fi
 
-# Fallback to GitHub REST API if gh is not available
+# Fallback to GitHub REST API
 GHTOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 if [[ -z "$GHTOKEN" ]]; then
   echo "No gh CLI and no GITHUB_TOKEN/GH_TOKEN provided; tag pushed but cannot create Release automatically." >&2
@@ -179,13 +144,11 @@ fi
 api="https://api.github.com/repos/${owner}/${repo}"
 hdr=( -H "Authorization: token $GHTOKEN" -H "Accept: application/vnd.github+json" )
 
-# Check if release exists
 status=$(curl -sS -o /tmp/release.json -w "%{http_code}" "${api}/releases/tags/${TAG}" "${hdr[@]}" || true)
 if [[ "$status" == "200" ]]; then
   rel_id=$(jq -r .id /tmp/release.json)
 else
-  # create release
-  payload=$(jq -n --arg tag "$TAG" --arg name "Flux Panel $TAG" --arg body "$DESC" '{tag_name:$tag, name:$name, body:$body, draft:false, prerelease:false}')
+  payload=$(jq -n --arg tag "$TAG" --arg name "NodeSeek Plugin $TAG" --arg body "$DESC" '{tag_name:$tag, name:$name, body:$body, draft:false, prerelease:false}')
   curl -sS "${api}/releases" "${hdr[@]}" -d "$payload" > /tmp/release.json
   rel_id=$(jq -r .id /tmp/release.json)
   if [[ "$rel_id" == "null" || -z "$rel_id" ]]; then
@@ -204,8 +167,6 @@ upload_asset() {
 
   while (( attempt <= max_tries )); do
     echo "Uploading asset: $name (attempt ${attempt}/${max_tries})"
-
-    # 放在 if 条件里，失败时不会触发 set -e 直接退出
     if curl -sS -X POST \
       -H "Authorization: token $GHTOKEN" \
       -H "Content-Type: application/octet-stream" \
@@ -215,7 +176,6 @@ upload_asset() {
       echo "✓ Uploaded: $name"
       return 0
     fi
-
     echo "⚠️  Upload failed for $name, retrying..." >&2
     attempt=$((attempt + 1))
     sleep 3
@@ -225,20 +185,8 @@ upload_asset() {
   return 1
 }
 
-
-if [[ ${#assets[@]} -gt 0 ]]; then
-  for f in "${assets[@]}"; do
-    upload_asset "$f" || continue
-  done
-fi
+for f in "${assets[@]}"; do
+  upload_asset "$f" || continue
+ done
 
 echo "✅ Release $TAG completed via REST API."
-
-# After GitHub release, also upload static bundle to the external static host
-UPLOAD_SCRIPT="$ROOT_DIR/scripts/upload_static_to_server.sh"
-if [[ -x "$UPLOAD_SCRIPT" ]]; then
-  echo "==> Uploading static assets to external static host"
-  bash "$UPLOAD_SCRIPT" || echo "⚠️  Static host upload failed (continuing)"
-else
-  echo "(skip) $UPLOAD_SCRIPT not executable"
-fi
