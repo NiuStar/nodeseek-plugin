@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>私信搜索</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div>
+          <p class="eyebrow">NodeSeek 私信搜索</p>
+          <h1>在聊天里精准捞词</h1>
+        </div>
+        <div class="status-pill" id="statusPill">未连接</div>
+      </header>
+
+      <section class="search-panel">
+        <label class="field">
+          <span>关键词</span>
+          <input
+            id="keywordInput"
+            type="text"
+            placeholder="例如：优惠券、交易号、周六"
+            autocomplete="off"
+          />
+        </label>
+        <button id="searchButton" class="primary">确定搜索</button>
+        <p class="hint">仅显示匹配位置前后 5 个字的片段。</p>
+      </section>
+
+      <section class="results-panel" id="resultsPanel">
+        <div class="results-header">
+          <div>
+            <h2>匹配结果</h2>
+            <p id="resultCount">请输入关键词开始搜索</p>
+          </div>
+          <button id="clearButton" class="ghost">清空</button>
+        </div>
+        <div class="progress" id="progress">
+          <div class="progress-meta">
+            <span>拉取进度</span>
+            <span id="progressText">0/0</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-bar" id="progressBar"></div>
+          </div>
+        </div>
+
+        <div class="results-list" id="resultsList"></div>
+
+        <div class="empty" id="emptyState">
+          <p>还没有结果。输入关键词后点击“确定搜索”。</p>
+        </div>
+      </section>
+
+      <section class="detail-panel" id="detailPanel" aria-hidden="true">
+        <div class="detail-header">
+          <button id="backButton" class="ghost">返回列表</button>
+          <div>
+            <p class="detail-title" id="detailTitle">聊天详情</p>
+            <p class="detail-meta" id="detailMeta">—</p>
+          </div>
+        </div>
+        <div class="detail-body" id="detailBody"></div>
+      </section>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

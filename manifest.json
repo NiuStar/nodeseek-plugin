@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "NodeSeek 私信搜索",
+  "version": "0.2.0",
+  "description": "在插件弹窗中搜索私信聊天记录",
+  "action": {
+    "default_title": "私信搜索"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["storage", "system.display", "windows"],
+  "host_permissions": ["https://www.nodeseek.com/*"]
+}
